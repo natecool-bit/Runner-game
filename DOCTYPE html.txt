@@ -1,0 +1,759 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simple 2D Runner</title>
+    <!-- Load Tailwind CSS for base styling and responsiveness -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Chakra+Petch:wght<400;700>&display=swap');
+        body {
+            background-color: #e0f7fa; /* Light Sky Blue */
+            font-family: 'Chakra Petch', sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            padding: 16px;
+        }
+        #gameContainer {
+            background-color: #ffffff; 
+            border: 4px solid #00796b; /* Dark Teal Border */
+            box-shadow: 0 10px 20px rgba(0, 0, 0, 0.4);
+            border-radius: 12px;
+            overflow: hidden;
+            width: 100%;
+            max-width: 800px;
+        }
+        #gameCanvas {
+            display: block;
+            background: linear-gradient(to top, #c8e6c9 70%, #80cbc4 90%, #4db6ac 100%); /* Green Field to Sky Gradient */
+            border-bottom: 4px solid #00796b;
+            touch-action: none; /* Prevent default touch behavior */
+        }
+        .ui-panel {
+            background-color: #004d40; /* Darker Teal for UI */
+            color: #ffffff;
+            padding: 8px 16px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 1.2rem;
+            font-weight: 700;
+        }
+        /* --- FIX APPLIED HERE --- */
+        .instruction-box {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0, 77, 64, 0.95);
+            border: 4px solid #00796b;
+            border-radius: 8px;
+            padding: 24px;
+            z-index: 100;
+            color: #fff;
+            text-align: center;
+            max-width: 90%;
+            font-size: 1.1rem;
+            box-shadow: 0 8px 16px rgba(0, 0, 0, 0.6);
+            /* New: Enforce max height and enable scrolling */
+            max-height: 90vh; 
+            overflow-y: auto; 
+        }
+        .action-button {
+            padding: 10px 20px;
+            background-color: #ffb74d; /* Light Orange */
+            color: #004d40;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            transition: all 0.2s;
+            box-shadow: 0 4px #ff9800; /* Darker Orange Shadow */
+            font-weight: 700;
+        }
+        .action-button:hover {
+            background-color: #ff9800;
+            transform: translateY(2px);
+            box-shadow: 0 2px #ff9800;
+        }
+        .shop-button {
+            background-color: #4dd0e1; /* Light Cyan for Shop */
+            box-shadow: 0 4px #00acc1; /* Darker Cyan Shadow */
+        }
+        .shop-button:hover {
+            background-color: #00acc1;
+            box-shadow: 0 2px #00acc1;
+        }
+        .upgrade-button {
+            background-color: #aed581; /* Light Green for Upgrade */
+            color: #004d40; /* Match text color for contrast */
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            transition: all 0.2s;
+            box-shadow: 0 4px #8bc34a; /* Darker Green Shadow */
+            font-weight: 700;
+        }
+        .upgrade-button:hover {
+            background-color: #8bc34a;
+            box-shadow: 0 2px #8bc34a;
+        }
+        .disabled-button {
+            background-color: #616161;
+            color: #bdbdbd;
+            box-shadow: 0 4px #424242;
+            cursor: not-allowed;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+
+<div id="gameContainer" class="relative">
+    <div class="ui-panel">
+        <div>Level: <span id="levelDisplay">1</span> | Health: <span id="healthDisplay">1</span> ❤️</div>
+        <div>Coins: <span id="coinDisplay">0</span> 💰 | Score: <span id="scoreDisplay">0</span></div>
+    </div>
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- Game Over / Start Modal -->
+    <div id="messageBox" class="instruction-box hidden">
+        <h2 class="text-2xl font-bold mb-4" id="messageTitle"></h2>
+        <p id="messageText" class="mb-6"></p>
+        <!-- The button container is now flexible for multiple buttons -->
+        <div id="buttonContainer" class="flex flex-col sm:flex-row justify-center space-y-3 sm:space-y-0 sm:space-x-4 mt-6">
+            <!-- Buttons will be generated here by JavaScript -->
+        </div>
+    </div>
+</div>
+
+<script>
+    // --- FIREBASE AND LOCAL STORAGE SETUP ---
+    // Since Firebase is complex, we will use localStorage for this simple game
+    // to store persistent coins and level.
+
+    const storageKey = 'runnerGameData';
+
+    function loadGameData() {
+        const data = localStorage.getItem(storageKey);
+        if (data) {
+            return JSON.parse(data);
+        }
+        // Default data if none is found
+        return {
+            totalCoins: 0,
+            playerLevel: 1,
+        };
+    }
+
+    function saveGameData() {
+        const data = {
+            totalCoins: totalCoins,
+            playerLevel: playerLevel,
+        };
+        localStorage.setItem(storageKey, JSON.stringify(data));
+    }
+
+
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreDisplay = document.getElementById('scoreDisplay');
+    const levelDisplay = document.getElementById('levelDisplay');
+    const coinDisplay = document.getElementById('coinDisplay');
+    const healthDisplay = document.getElementById('healthDisplay'); // New Health Display
+    const messageBox = document.getElementById('messageBox');
+    const messageTitle = document.getElementById('messageTitle');
+    const messageText = document.getElementById('messageText');
+    const buttonContainer = document.getElementById('buttonContainer');
+
+    // --- GAME CONSTANTS ---
+    const WIDTH = 800;
+    const HEIGHT = 300;
+    const GROUND_Y = HEIGHT - 30; // Y-coordinate of the ground line
+    const GRAVITY = 0.6;
+    const INITIAL_SPEED = 5;
+
+    // Base jump velocity.
+    const BASE_JUMP_VELOCITY = -14;
+    let JUMP_VELOCITY = BASE_JUMP_VELOCITY; 
+
+    // Spawning Constants for object spacing
+    const MIN_SPAWN_DISTANCE_X = 100; // Minimum pixel gap after an object ends before the next can spawn
+    const COIN_JUMP_HEIGHT_MIN = 80;
+    const COIN_JUMP_HEIGHT_MAX = 120;
+
+
+    // --- GAME STATE ---
+    let score = 0;
+    let totalCoins = 0; 
+    let playerLevel = 1; // New state for player level
+    let playerHealth = 1; // New state for player health
+    let scoreMultiplier = 1; // New state for score multiplier (default 1)
+    let scrollSpeed = INITIAL_SPEED;
+    let isRunning = false;
+    let isJumping = false;
+    let lastObstacleTime = 0;
+    let obstacles = [];
+    let coins = []; // Array to hold coin objects
+    let lastCoinTime = 0; // Timer for coin spawning
+    let collectedCoinsInRun = 0; // State to track coins collected from map objects in the current run
+    let animationFrameId = null;
+
+    // --- PLAYER STATE (Initial Definition) ---
+    let player = {
+        x: 50,
+        y: 0, 
+        width: 30,
+        height: 50,
+        velY: 0,
+        color: '#ff8a65', // Runner Color (Coral)
+    };
+    
+    // Load initial data on startup
+    const initialData = loadGameData();
+    totalCoins = initialData.totalCoins;
+    playerLevel = initialData.playerLevel;
+
+
+    // --- Setup and Resize ---
+    function setCanvasDimensions() {
+        canvas.width = WIDTH;
+        canvas.height = HEIGHT;
+    }
+    setCanvasDimensions();
+
+    // --- Utility Functions ---
+
+    /**
+     * Clears and shows the message box with the given content.
+     */
+    function showModal(title, text) {
+        cancelAnimationFrame(animationFrameId);
+        isRunning = false;
+        messageTitle.textContent = title;
+        messageText.innerHTML = text;
+        // Clears previous buttons, which is important when re-displaying the shop after a purchase
+        buttonContainer.innerHTML = ''; 
+        messageBox.classList.remove('hidden');
+    }
+
+    /**
+     * Creates and returns a styled button element.
+     */
+    function createButton(label, className, action, disabled = false) {
+        const button = document.createElement('button');
+        button.textContent = label;
+        let finalClass = `action-button ${className}`;
+        if (disabled) {
+            finalClass += ' disabled-button';
+            button.disabled = true;
+        }
+        button.className = finalClass;
+        button.onclick = action;
+        return button;
+    }
+
+    // Standard AABB collision check
+    function checkCollision(obj1, obj2) {
+        return obj1.x < obj2.x + obj2.width &&
+               obj1.x + obj1.width > obj2.x &&
+               obj1.y < obj2.y + obj2.height &&
+               obj1.y + obj1.height > obj2.y;
+    }
+
+    /**
+     * Finds the X position of the rightmost visible obstacle or coin.
+     * Used to enforce minimum gap between spawned objects.
+     */
+    function getRightmostSpawnX() {
+        let maxCoinX = coins.reduce((max, c) => Math.max(max, c.x + c.width), 0);
+        let maxObstacleX = obstacles.reduce((max, o) => Math.max(max, o.x + o.width), 0);
+        return Math.max(maxCoinX, maxObstacleX);
+    }
+
+    // --- Drawing Functions ---
+
+    function drawGround() {
+        ctx.strokeStyle = '#00796b';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(0, GROUND_Y);
+        ctx.lineTo(WIDTH, GROUND_Y);
+        ctx.stroke();
+    }
+
+    function drawPlayer() {
+        ctx.save();
+        
+        // Flip the context horizontally so the runner faces the obstacles
+        ctx.scale(-1, 1);
+
+        // Calculate the flipped x position for the emoji text
+        const textX = -player.x - player.width; 
+        
+        ctx.font = `${player.height}px sans-serif`;
+        // Draw the emoji at its current position (Y is the top of the character)
+        ctx.fillText('🏃', textX, player.y + player.height); // + player.height is needed to align emoji baseline with the ground
+
+        ctx.restore();
+    }
+
+    function drawObstacles() {
+        obstacles.forEach(o => {
+            // Obstacle drawing (simple block)
+            ctx.fillStyle = o.color;
+            ctx.fillRect(o.x, o.y, o.width, o.height);
+
+            // Obstacle icon 
+            ctx.font = `${o.height}px sans-serif`;
+            ctx.fillText('🧱', o.x + o.width/2 - 10, o.y + o.height - 5);
+
+        });
+    }
+    
+    // --- Draw Coins function ---
+    function drawCoins() {
+        ctx.font = '24px sans-serif'; 
+        coins.forEach(coin => {
+            // Coin emoji
+            ctx.fillText('💰', coin.x, coin.y + coin.size); 
+        });
+    }
+
+    // --- Update Functions ---
+
+    function updatePlayer() {
+        if (isJumping || player.y + player.height < GROUND_Y) {
+            player.velY += GRAVITY;
+            player.y += player.velY;
+
+            if (player.y + player.height >= GROUND_Y) {
+                player.y = GROUND_Y - player.height; 
+                player.velY = 0;
+                isJumping = false;
+            }
+        }
+    }
+
+    function updateObstacles() {
+        for (let i = 0; i < obstacles.length; i++) {
+            const o = obstacles[i];
+            o.x -= scrollSpeed;
+
+            // 1. Collision detection (Check for hit)
+            if (checkCollision(player, o)) {
+                
+                playerHealth--;
+                updateScoreDisplay(); // Update the health display immediately
+
+                if (playerHealth > 0) {
+                    // Player took damage but survived.
+                    
+                    // Remove the obstacle that caused the hit so the game can continue
+                    obstacles.splice(i, 1);
+                    i--; // Decrement index since we removed an item
+                    
+                    return; 
+                } else {
+                    // Player health is 0 or less, Game Over.
+                    gameOver();
+                    return;
+                }
+            }
+
+            // 2. Scoring logic (If safely passed the X boundary and not already scored)
+            if (o.x + o.width < player.x && !o.passed) {
+                // Score is now multiplied by the scoreMultiplier
+                score += 1 * scoreMultiplier; 
+                o.passed = true;
+                updateScoreDisplay();
+            }
+        }
+
+        // Remove off-screen obstacles
+        obstacles = obstacles.filter(o => o.x > -o.width);
+    }
+    
+    // --- Update Coins function ---
+    function updateCoins() {
+        for (let i = 0; i < coins.length; i++) {
+            const coin = coins[i];
+            coin.x -= scrollSpeed;
+
+            // 1. Collision detection (Check for collection)
+            if (checkCollision(player, coin)) {
+                totalCoins++;
+                collectedCoinsInRun++; // Track collected coins for game over screen
+                saveGameData();
+                updateScoreDisplay();
+
+                // Remove the collected coin
+                coins.splice(i, 1);
+                i--; // Decrement index since we removed an item
+                
+                continue; 
+            }
+        }
+
+        // Remove off-screen coins
+        coins = coins.filter(coin => coin.x > -coin.size);
+    }
+    
+    // --- Game Cycle Management ---
+
+    function updateScoreDisplay() {
+        scoreDisplay.textContent = score;
+        coinDisplay.textContent = totalCoins;
+        levelDisplay.textContent = playerLevel;
+        healthDisplay.textContent = playerHealth; // Update health display
+    }
+
+    const MIN_OBSTACLE_INTERVAL = 1200;
+    const MAX_OBSTACLE_INTERVAL = 2500;
+    const MIN_COIN_INTERVAL = 3000; // Increased interval for coin groups
+    const MAX_COIN_INTERVAL = 5000;
+
+    function spawnObstacle() {
+        const now = Date.now();
+        if (now - lastObstacleTime > MIN_OBSTACLE_INTERVAL + Math.random() * (MAX_OBSTACLE_INTERVAL - MIN_OBSTACLE_INTERVAL)) {
+            
+            // Check for safe distance from the last spawned object (coin or obstacle)
+            const rightmostX = getRightmostSpawnX();
+            if (WIDTH - rightmostX < MIN_SPAWN_DISTANCE_X) return; 
+
+            const w = 20 + Math.random() * 20; 
+            const h = 30 + Math.random() * 30;
+
+            const newObstacle = {
+                x: WIDTH, 
+                y: GROUND_Y - h, 
+                width: w, 
+                height: h, 
+                color: '#4caf50', 
+                passed: false
+            };
+            
+            obstacles.push(newObstacle);
+            lastObstacleTime = now;
+        }
+    }
+    
+    // --- Coin Spawning function ---
+    function spawnCoin() {
+        if (score < 10) return; // Only spawn if score is 10 or more
+
+        const now = Date.now();
+        if (now - lastCoinTime > MIN_COIN_INTERVAL + Math.random() * (MAX_COIN_INTERVAL - MIN_COIN_INTERVAL)) {
+            
+            // 1. Check for a larger safe distance from the last spawned object
+            const rightmostX = getRightmostSpawnX();
+            // Need a wider gap for a coin jump sequence than for a single obstacle
+            if (WIDTH - rightmostX < MIN_SPAWN_DISTANCE_X * 2) return; 
+
+            // 2. Determine coin sequence properties
+            const COIN_COUNT = 3;
+            const COIN_SPACING = 35; // Pixels between coins in a group
+            const size = 24; 
+            
+            // Random height ensuring it's airborne (between 80 and 120 pixels above ground)
+            const randYOffset = COIN_JUMP_HEIGHT_MIN + Math.random() * (COIN_JUMP_HEIGHT_MAX - COIN_JUMP_HEIGHT_MIN); 
+            // Fixed Y position for the whole group
+            const fixedY = GROUND_Y - size - randYOffset;
+
+            // 3. Spawn the sequence
+            for (let i = 0; i < COIN_COUNT; i++) {
+                const newCoin = {
+                    x: WIDTH + (i * COIN_SPACING), // Spread them out starting at WIDTH
+                    y: fixedY, 
+                    width: size, 
+                    height: size, 
+                    size: size, 
+                };
+                coins.push(newCoin);
+            }
+            
+            lastCoinTime = now;
+        }
+    }
+    
+    // --- Shop and Screen Logic ---
+    
+    function purchaseLevelTwo() {
+        // Cost is 10 times the target level number (Level 2 * 10 = 20 coins)
+        const LEVEL_2_TARGET = 2;
+        const COST = 20; // 20 coins
+        if (totalCoins >= COST) {
+            totalCoins -= COST;
+            playerLevel = LEVEL_2_TARGET;
+            
+            saveGameData();
+            updateScoreDisplay(); // Update coin count in UI
+            showShopScreen(true); // Re-show shop with success message
+        }
+    }
+    
+    // New function to handle Level 3 purchase
+    function purchaseLevelThree() {
+        const LEVEL_3_TARGET = 3;
+        const COST = 30; // 30 coins
+        if (totalCoins >= COST) {
+            totalCoins -= COST;
+            playerLevel = LEVEL_3_TARGET;
+            
+            saveGameData();
+            updateScoreDisplay(); 
+            showShopScreen(true); // Re-show shop with success message
+        }
+    }
+
+    function showShopScreen(purchaseSuccess = false) {
+        // Define specific upgrade constants
+        const LEVEL_2_TARGET = 2;
+        const LEVEL_2_COST = 20; // 20 coins
+        
+        const LEVEL_3_TARGET = 3; 
+        const LEVEL_3_COST = 30; // 30 coins
+
+        const MAX_LEVEL = LEVEL_3_TARGET; 
+        const isMaxLevel = playerLevel >= MAX_LEVEL;
+
+        // Determine the success message
+        let successMessage = '';
+        if (purchaseSuccess) {
+            successMessage = `<p class="text-green-300 font-bold">✅ Upgrade Successful! Your runner is now Level ${playerLevel}!</p>`;
+        }
+
+        // Determine the content for Level 2
+        let level2Content = `
+            <div class="p-3 bg-white/20 rounded-md shadow-md">
+                <p class="font-bold">Runner Level 2</p>
+                <p class="text-sm">Cost: ${LEVEL_2_COST} coins 💰</p>
+                <p class="text-sm italic">Effect: +1 Health (total 2) and **2x Score Multiplier!**</p>
+                ${playerLevel >= LEVEL_2_TARGET ? '<p class="text-xs text-yellow-100 mt-1">Status: OWNED</p>' : ''}
+            </div>
+        `;
+        
+        // Determine the content and button for Level 3
+        let level3Content = '';
+        if (playerLevel >= LEVEL_2_TARGET) { // Only show Level 3 option if Level 2 is owned
+            level3Content = `
+                <div class="p-3 bg-white/20 rounded-md shadow-md mt-4">
+                    <p class="font-bold">Runner Level 3 (MAX)</p>
+                    <p class="text-sm">Cost: ${LEVEL_3_COST} coins 💰</p>
+                    <p class="text-sm italic">Effect: +2 Health (total 3) and **3x Score Multiplier!**</p>
+                    ${playerLevel >= LEVEL_3_TARGET ? '<p class="text-xs text-yellow-100 mt-1">Status: OWNED</p>' : ''}
+                </div>
+            `;
+        }
+        
+        // Set the overall content of the modal. showModal() internally clears the buttonContainer.
+        showModal(
+            "The Coin Shop 🛍️",
+            `
+            <div class="mb-4">You have a total of ${totalCoins} coins.</div>
+            
+            <h3 class="text-xl font-bold mb-3 border-b border-teal-300 pb-2">Upgrades</h3>
+            
+            <div class="text-left mx-auto max-w-xs space-y-3">
+                ${successMessage}
+
+                <!-- Display Level 2 info -->
+                ${level2Content}
+                
+                <!-- Display Level 3 info -->
+                ${level3Content}
+
+                ${!isMaxLevel ? '<p class="text-sm mt-3 text-red-200">Purchase the next available upgrade below!</p>' : ''}
+            </div>
+            `
+        );
+
+        // --- BUTTON GENERATION for buttonContainer (side-by-side) ---
+
+        // 1. Exit Button - This button uses the default styling and calls showStartScreen
+        const exitButton = createButton("Leave Shop", "", showStartScreen);
+        buttonContainer.appendChild(exitButton);
+
+
+        // 2. Determine which upgrade button to show based on current level
+        let upgradeButton;
+        if (playerLevel === 1) {
+            upgradeButton = createButton("Upgrade to Level 2 (20 💰)", "upgrade-button", purchaseLevelTwo, totalCoins < LEVEL_2_COST);
+        } else if (playerLevel === 2) {
+            upgradeButton = createButton("Upgrade to Level 3 (30 💰)", "upgrade-button", purchaseLevelThree, totalCoins < LEVEL_3_COST);
+        } else {
+            upgradeButton = createButton("Max Level Reached", "disabled-button", null, true);
+        }
+        
+        // 3. Append the Upgrade button second.
+        buttonContainer.appendChild(upgradeButton);
+    }
+
+    function showGameOverScreen(finalScore) {
+        // Calculate coins earned from score (Score Bonus)
+        const scoreBonusCoins = Math.floor(finalScore / 10);
+        
+        // Add only the score bonus, collected coins were added in real-time
+        totalCoins += scoreBonusCoins; 
+        
+        // Calculate total earned this run
+        const totalCoinsEarnedInRun = collectedCoinsInRun + scoreBonusCoins;
+
+        saveGameData(); // Save updated coins
+
+        showModal(
+            "Game Over!",
+            `You ran out of health! Your final score was ${finalScore} points. 
+             <br><br>
+             <span class="text-yellow-300 font-bold">You earned ${totalCoinsEarnedInRun} coins this run! 💰</span>
+             <ul class="list-disc list-inside text-left mx-auto max-w-xs mt-2 text-sm">
+                <li>Collected from map: ${collectedCoinsInRun}</li>
+                <li>Score Bonus (${finalScore}/10): ${scoreBonusCoins}</li>
+             </ul>
+             <p class="mt-4">Your total coins are now: ${totalCoins}</p>
+            `
+        );
+
+        // 1st option: Play Again
+        const playAgainButton = createButton("Play Again", "", initGame);
+        buttonContainer.appendChild(playAgainButton);
+        
+        // 2nd option: Shop
+        const shopButton = createButton("Shop", "shop-button", showShopScreen);
+        buttonContainer.appendChild(shopButton);
+    }
+    
+    function showStartScreen() {
+        showModal(
+            "Welcome to the Runner!",
+            `
+            Your character runs automatically.
+            <ul class="list-disc list-inside text-left mx-auto max-w-xs mt-4">
+                <li><span class="font-bold">The Rule:</span> Avoid obstacles to score. Health keeps you running!</li>
+                <li><span class="font-bold">Action:</span> Use UP Arrow, Space Bar, or Click/Tap to jump and score points.</li>
+            </ul>
+            <p class="mt-4">You are currently <span class="font-bold text-lg text-yellow-300">Level ${playerLevel}</span>, starting with ${playerLevel} health, and ${totalCoins} 💰.</p>
+            `
+        );
+        // Start Game button
+        const startButton = createButton("Start Running", "", initGame);
+        buttonContainer.appendChild(startButton);
+    }
+
+    function gameOver() {
+        if (!isRunning) return; // Prevent double-triggering
+        showGameOverScreen(score);
+    }
+
+    // --- Main Game Loop ---
+    function gameLoop() {
+        if (!isRunning) return;
+
+        // 1. Update Logic
+        updatePlayer();
+        updateObstacles();
+        updateCoins(); // Handle coin movement and collection
+        
+        spawnObstacle();
+        spawnCoin(); // Try to spawn a coin if score is high enough
+
+        // 2. Drawing Logic
+        ctx.clearRect(0, 0, WIDTH, HEIGHT);
+        drawGround();
+        drawObstacles();
+        drawCoins(); // Draw the coins
+        drawPlayer();
+
+        // 3. Loop
+        animationFrameId = requestAnimationFrame(gameLoop);
+    }
+
+    // --- Initialization ---
+
+    function initGame() {
+        messageBox.classList.add('hidden'); // Hide modal
+        setCanvasDimensions();
+        score = 0;
+        scrollSpeed = INITIAL_SPEED;
+        isRunning = true;
+        isJumping = false;
+        
+        // Initialize health based on level (1, 2, or 3)
+        playerHealth = playerLevel; 
+
+        // Set score multiplier based on level (1x, 2x, or 3x score)
+        scoreMultiplier = playerLevel; 
+
+        // JUMP_VELOCITY is now always BASE_JUMP_VELOCITY regardless of level
+        JUMP_VELOCITY = BASE_JUMP_VELOCITY;
+        
+        // Set player's starting Y position so the bottom of the character (y + height) is on GROUND_Y
+        player.y = GROUND_Y - player.height; 
+        player.velY = 0;
+        obstacles = [];
+        coins = []; // Reset coins on new game
+        lastCoinTime = 0; // Reset coin timer
+        collectedCoinsInRun = 0; // Reset collected coins in run
+        updateScoreDisplay();
+
+        if (animationFrameId) cancelAnimationFrame(animationFrameId);
+        gameLoop();
+    }
+
+    // --- Input Handlers ---
+    function jump() {
+        if (!isRunning) return;
+        // Only jump if on the ground and not already jumping
+        if (player.y + player.height >= GROUND_Y && !isJumping) {
+            isJumping = true;
+            player.velY = JUMP_VELOCITY; // Use the fixed JUMP_VELOCITY
+        }
+    }
+
+    function handleKeyDown(e) {
+        if (e.key === 'ArrowUp' || e.key === 'w' || e.key === ' ') {
+            e.preventDefault();
+            jump();
+        }
+    }
+
+    // --- Touch Controls (for mobile responsiveness) ---
+    canvas.addEventListener('click', jump, false);
+    
+    let touchStartY = 0;
+    canvas.addEventListener('touchstart', (e) => {
+        if (isRunning) { // Only handle touch movement if game is running
+            touchStartY = e.touches[0].clientY;
+            e.preventDefault();
+        }
+    }, false);
+
+    canvas.addEventListener('touchend', (e) => {
+        if (isRunning) {
+            // Simple tap or short swipe up to jump
+            const currentY = e.changedTouches[0].clientY;
+            const deltaY = currentY - touchStartY;
+
+            // Check for tap (small movement) or swipe up (negative deltaY)
+            if (Math.abs(deltaY) < 10 || deltaY < -20) {
+                jump();
+            }
+            e.preventDefault();
+        }
+    }, false);
+
+
+    // Attach Keyboard Listener
+    document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', setCanvasDimensions);
+
+    // Initial message to start the game
+    window.onload = showStartScreen;
+
+</script>
+
+</body>
+</html>
